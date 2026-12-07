@@ -1,0 +1,529 @@
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 7f069b7..8f98891 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -1543,12 +1543,20 @@ async fn send_group_message(
+   content: String,
+   target_members: Option<Vec<AccountKey>>,
+   auto_channels: Option<Vec<String>>,
++  attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
+ ) -> Result<ManagerSnapshot, String> {
+   if webview.label() != "manager" {
+     return Err("仅账号管理页可以发送群聊消息".to_string());
+   }
+   mgr
+-    .send_group_message(&app, group_id, content, target_members, auto_channels)
++    .send_group_message(
++      &app,
++      group_id,
++      content,
++      target_members,
++      auto_channels,
++      attachments.unwrap_or_default(),
++    )
+     .await
+ }
+ 
+diff --git a/src-tauri/src/session_manager.rs b/src-tauri/src/session_manager.rs
+index 0d192ad..ef51102 100644
+--- a/src-tauri/src/session_manager.rs
++++ b/src-tauri/src/session_manager.rs
+@@ -21608,9 +21608,38 @@ impl SessionManager {
+     content: String,
+     target_members: Option<Vec<AccountKey>>,
+     auto_channels: Option<Vec<String>>,
++    attachments: Vec<crate::protocol_client::DirectUploadAttachment>,
+   ) -> Result<ManagerSnapshot, String> {
+       let trimmed = content.trim().to_string();
+-      if trimmed.is_empty() {
++      // Media group chat (叠号+): pola validasi sama seperti direct chat —
++      // maks 3 file, per file base64 ≤ 14.000.000 karakter (~10 MB).
++      let atts = attachments;
++      if atts.len() > 3 {
++        return Err("单次最多附加 3 个文件".to_string());
++      }
++      let mut user_media = Vec::with_capacity(atts.len());
++      for att in &atts {
++        if att.data_base64.len() > 14_000_000 {
++          return Err(format!("文件「{}」体积超过 10MB 限制", att.name));
++        }
++        let is_img = att.mime_type.trim().to_ascii_lowercase().starts_with("image/");
++        if is_img && att.data_base64.len() <= 350_000 {
++          user_media.push(GroupMediaAttachment {
++            kind: "image".to_string(),
++            url: format!("data:{};base64,{}", att.mime_type.trim(), att.data_base64.trim()),
++            mime_type: Some(att.mime_type.clone()),
++            name: Some(att.name.clone()),
++          });
++        } else {
++          user_media.push(GroupMediaAttachment {
++            kind: "file".to_string(),
++            url: String::new(),
++            mime_type: Some(att.mime_type.clone()),
++            name: Some(att.name.clone()),
++          });
++        }
++      }
++      if trimmed.is_empty() && atts.is_empty() {
+         return Err("发送内容不能为空".to_string());
+       }
+       if trimmed.chars().count() > 4000 {
+@@ -21662,7 +21691,7 @@ impl SessionManager {
+           stage_label: None,
+           hop_depth: 0,
+           auto_routed_channel: None,
+-          media: Vec::new(),
++          media: user_media,
+           pending_approval: None,
+           remote_id: None,
+         });
+@@ -21726,9 +21755,10 @@ impl SessionManager {
+           let gid = group_id.clone();
+           let uid = user_msg_id.clone();
+           let raw_content = trimmed.clone();
++          let atts_review = atts.clone();
+           tauri::async_runtime::spawn(async move {
+             mgr
+-              .run_group_review_pipeline(app_handle, gid, uid, raw_content, dispatch_jobs)
++              .run_group_review_pipeline(app_handle, gid, uid, raw_content, dispatch_jobs, atts_review)
+               .await;
+           });
+         }
+@@ -21742,6 +21772,7 @@ impl SessionManager {
+             let uid = user_msg_id.clone();
+             let raw_content = trimmed.clone();
+             let visited = initial_visited.clone();
++            let atts_a2a = atts.clone();
+             tauri::async_runtime::spawn(async move {
+               if order_idx > 0 {
+                 tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 40))
+@@ -21756,6 +21787,7 @@ impl SessionManager {
+                   uid,
+                   raw_content,
+                   0,
++                  atts_a2a,
+                   visited,
+                 )
+                 .await;
+@@ -21769,6 +21801,7 @@ impl SessionManager {
+             let gid = group_id.clone();
+             let uid = user_msg_id.clone();
+             let raw_content = trimmed.clone();
++            let atts_par = atts.clone();
+             tauri::async_runtime::spawn(async move {
+               if order_idx > 0 {
+                 tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 40))
+@@ -21785,6 +21818,7 @@ impl SessionManager {
+                   stage_label.as_deref(),
+                   None,
+                   None,
++                  &atts_par,
+                   0,
+                   auto_ch.as_ref(),
+                 )
+@@ -21809,6 +21843,7 @@ impl SessionManager {
+     stage_instruction: Option<&str>,
+     fallback_stage_instruction: Option<&str>,
+     attachment: Option<&GroupAttachment>,
++    user_attachments: &[crate::protocol_client::DirectUploadAttachment],
+     hop_depth: u8,
+     auto_channel: Option<&ProviderId>,
+   ) -> Option<(AccountKey, String)> {
+@@ -21823,6 +21858,7 @@ impl SessionManager {
+         stage_instruction,
+         fallback_stage_instruction,
+         attachment,
++        user_attachments,
+         hop_depth,
+       )
+       .await
+@@ -21915,6 +21951,7 @@ impl SessionManager {
+           stage_instruction,
+           fallback_stage_instruction,
+           attachment,
++          user_attachments,
+           hop_depth,
+         )
+         .await
+@@ -21943,7 +21980,7 @@ impl SessionManager {
+     group_id: String,
+     msg_id: String,
+   ) -> Result<ManagerSnapshot, String> {
+-      let (snap, member_key, user_msg_id, raw_content, stage_label, hop_depth, auto_ch) = {
++      let (snap, member_key, user_msg_id, raw_content, user_attachments, stage_label, hop_depth, auto_ch) = {
+         let mut locked = self.inner.lock().await;
+         if !locked.conflicts.is_empty() {
+           return Err("存在 UUID 归属冲突，请先处理冲突后再重试".to_string());
+@@ -21999,13 +22036,36 @@ impl SessionManager {
+           return Err("该成员当前未登录或配置不可用，请先检查成员状态".to_string());
+         }
+ 
+-        let (user_msg_id, raw_content) = locked.store.group_chats[g_idx].messages[..msg_idx]
++        let (user_msg_id, raw_content, user_media) = locked.store.group_chats[g_idx].messages[..msg_idx]
+           .iter()
+           .rev()
+-          .find(|m| m.role == "user" && !m.content.trim().is_empty())
+-          .map(|m| (m.id.clone(), m.content.clone()))
++          .find(|m| m.role == "user" && (!m.content.trim().is_empty() || !m.media.is_empty()))
++          .map(|m| (m.id.clone(), m.content.clone(), m.media.clone()))
+           .ok_or_else(|| "找不到对应的原始提问消息，请重新发送".to_string())?;
+ 
++        // Retry media: hanya gambar kecil yang tersimpan sebagai data: URL
++        // yang bisa dikirim ulang. File besar (kind "file", url kosong)
++        // sudah tidak punya base64 lagi — harus dikirim ulang manual.
++        let user_attachments: Vec<crate::protocol_client::DirectUploadAttachment> = user_media
++          .iter()
++          .filter_map(|m| {
++            if m.kind != "image" {
++              return None;
++            }
++            let rest = m.url.strip_prefix("data:")?;
++            let (mime, b64) = rest.split_once(";base64,")?;
++            if b64.is_empty() {
++              return None;
++            }
++            Some(crate::protocol_client::DirectUploadAttachment {
++              name: m.name.clone().unwrap_or_else(|| "image.png".to_string()),
++              mime_type: mime.to_string(),
++              data_base64: b64.to_string(),
++              size: 0,
++            })
++          })
++          .collect();
++
+         let msg_mut = &mut locked.store.group_chats[g_idx].messages[msg_idx];
+         let prev_status = msg_mut.status;
+         let prev_content = std::mem::take(&mut msg_mut.content);
+@@ -22024,6 +22084,7 @@ impl SessionManager {
+           member_key,
+           user_msg_id,
+           raw_content,
++          user_attachments,
+           stage_label,
+           hop_depth,
+           auto_ch,
+@@ -22048,6 +22109,7 @@ impl SessionManager {
+             stage_label.as_deref(),
+             None,
+             None,
++            &user_attachments,
+             hop_depth,
+             auto_ch.as_ref(),
+           )
+@@ -23113,6 +23175,7 @@ impl SessionManager {
+     stage_instruction: Option<&str>,
+     fallback_stage_instruction: Option<&str>,
+     attachment: Option<&GroupAttachment>,
++    user_attachments: &[crate::protocol_client::DirectUploadAttachment],
+     hop_depth: u8,
+   ) -> Option<Option<String>> {
+     let (enabled, proxy_url, timezone, entry_url, bound_thread_url) = {
+@@ -23280,7 +23343,7 @@ impl SessionManager {
+         &cookie_header,
+         timezone.as_deref(),
+         &prompt,
+-        &[],
++        user_attachments,
+         bound_thread_url.as_deref(),
+         Some(prog_tx.clone()),
+       )
+@@ -23319,7 +23382,7 @@ impl SessionManager {
+         proxy_url.as_ref(),
+         &cookie_header,
+         &prompt,
+-        &[],
++        user_attachments,
+         Some(prog_tx.clone()),
+       )
+       .await
+@@ -23646,6 +23709,7 @@ impl SessionManager {
+     stage_instruction: Option<&str>,
+     fallback_stage_instruction: Option<&str>,
+     attachment: Option<&GroupAttachment>,
++    user_attachments: &[crate::protocol_client::DirectUploadAttachment],
+     hop_depth: u8,
+   ) -> Option<String> {
+     let transport = {
+@@ -23690,6 +23754,7 @@ impl SessionManager {
+               stage_instruction,
+               fallback_stage_instruction,
+               attachment,
++              user_attachments,
+               hop_depth,
+             )
+             .await
+@@ -24629,6 +24694,7 @@ impl SessionManager {
+     user_msg_id: String,
+     raw_user_content: String,
+     jobs: Vec<(usize, AccountKey, String, Option<String>, Option<ProviderId>)>,
++    user_attachments: Vec<crate::protocol_client::DirectUploadAttachment>,
+   ) {
+     let mut completed: Vec<(String, String)> = Vec::new();
+     for (pos, (idx, member_key, msg_id, stage_label, auto_ch)) in jobs.iter().enumerate() {
+@@ -24732,6 +24798,7 @@ impl SessionManager {
+           Some(&stage_inst),
+           fallback_stage_inst.as_deref(),
+           attachment.as_ref(),
++          &user_attachments,
+           0,
+           auto_ch.as_ref(),
+         )
+@@ -24773,6 +24840,7 @@ impl SessionManager {
+     user_msg_id: String,
+     raw_user_content: String,
+     hop_depth: u8,
++    user_attachments: Vec<crate::protocol_client::DirectUploadAttachment>,
+     visited: Vec<AccountKey>,
+   ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+     Box::pin(async move {
+@@ -24805,6 +24873,7 @@ impl SessionManager {
+         stage_hint.as_deref(),
+         None,
+         None,
++        &user_attachments,
+         hop_depth,
+         auto_ch.as_ref(),
+       )
+@@ -24935,6 +25004,7 @@ impl SessionManager {
+           uid,
+           relay_prompt,
+           next_hop,
++          Vec::new(),
+           next_visited,
+         ));
+       }
+diff --git a/src/main.ts b/src/main.ts
+index 945918e..f6b767f 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -455,6 +455,7 @@ function renderUnreadBadgeHtml(count: number, cls = "wx-unread-badge"): string {
+ let cueStageBusy = false;
+ let cueTokenDraft = "";
+ let cueStageError = "";
++let groupStageError = "";
+ let cueShowTokenPaste = false;
+ let cueDirectSending = false;
+ let dotCallbackDraft = "";
+@@ -627,6 +628,8 @@ type DirectDraftAttachment = {
+ };
+ const cueDirectDrafts: Record<string, string> = {};
+ const directAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
++// Media group chat (叠号+): lampiran per grup, meniru direct chat.
++const groupAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
+ 
+ type ProviderLogoSpec = { src: string; fullBleed: boolean; monoDark?: boolean };
+ 
+@@ -8611,6 +8614,27 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
+   const workflowMode: GroupWorkflowMode = activeGroup.workflowMode ?? "parallel";
+   const maxRelayHops = activeGroup.maxRelayHops ?? 2;
+   const draftVal = groupDrafts[activeGroup.id] ?? "";
++  // Media group chat (叠号+): tombol + hanya aktif untuk file biner bila
++  // ada member Hark/Muse; grup berisi Cue/Dot/Xiaodou saja hanya file teks.
++  const groupAttached = groupAttachedFiles[activeGroup.id] ?? [];
++  const groupSupportsBinary = activeGroup.members.some(
++    (m) => m.providerId === "hark" || m.providerId === "muse"
++  );
++  const groupAttachRowHtml =
++    groupAttached.length > 0
++      ? `<div class="direct-attach-row">${groupAttached
++          .map(
++            (f, idx) =>
++              `<span class="direct-attach-chip">${f.previewDataUrl ? `<img class="direct-attach-thumb" src="${escapeHtml(f.previewDataUrl)}" alt="" />` : ""}<span>${escapeHtml(f.name)}</span><button class="direct-attach-remove" data-remove-group-attach-idx="${idx}" type="button" aria-label="${tHtml("移除附件")}">×</button></span>`
++          )
++          .join("")}</div>`
++      : "";
++  const groupFileAcceptAttr = groupSupportsBinary
++    ? ""
++    : ' accept=".txt,.md,.markdown,.json,.yaml,.yml,.toml,.xml,.csv,.log,.ts,.tsx,.js,.jsx,.rs,.py,.go,.java,.kt,.swift,.c,.cpp,.h,.css,.scss,.html,.sql,.sh,.zsh,.env,.conf,.ini"';
++  const groupAttachTitle = groupSupportsBinary
++    ? t("附加图片、文件或文本代码（最多 3 个，单文件 ≤ 8MB）")
++    : t("附加文本或代码文件（最多 3 个，单文件 ≤ 60KB）");
+   const selectedTargets = (groupTargets[activeGroup.id] ?? []).filter((t) =>
+     activeGroup.members.some((m) => sameAccountKey(m, t))
+   );
+@@ -9157,10 +9181,14 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
+         <div id="group-target-hint" class="group-composer-hint">${escapeHtml(targetHint)}</div>
+         `
+         }
++        ${groupStageError ? `<div class="update-error-box" role="alert">${escapeHtml(groupStageError)}</div>` : ""}
+         <div class="group-input-wrap">
++          ${groupAttachRowHtml}
++          <input id="group-file-input" type="file"${groupFileAcceptAttr} multiple hidden />
+           <div id="group-mention-menu" class="group-mention-menu" hidden></div>
+           <div id="group-slash-menu" class="group-mention-menu slash-menu" hidden></div>
+           <div class="group-input-row">
++            <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="${escapeHtml(groupAttachTitle)}" ${groupSending ? "disabled" : ""}>+</button>
+             <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Prompt 快捷指令模板（输入 / 呼出）")}">${ICON_TEMPLATE}</button>
+             <textarea
+               id="group-chat-input"
+@@ -10354,8 +10382,29 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+   const submitGroupMessage = async () => {
+     const gid = state.activeGroupId;
+     if (!gid || groupSending) return;
+-    const raw = (groupDrafts[gid] ?? "").trim();
+-    if (!raw) return;
++    // Media group chat (叠号+): teks boleh kosong bila ada lampiran.
++    const baseText = (groupDrafts[gid] ?? "").trim();
++    const files = groupAttachedFiles[gid] ?? [];
++    if (!baseText && files.length === 0) return;
++    const textFiles = files.filter((f) => !f.isBinary && f.textContent != null);
++    const binFiles = files.filter((f) => f.isBinary && f.dataBase64);
++    const attachBlock = textFiles
++      .map((f) => {
++        const ext = f.name.includes(".") ? f.name.split(".").pop()?.toLowerCase() ?? "text" : "text";
++        return `[附件: ${f.name}]\n\`\`\`${ext}\n${(f.textContent ?? "").trimEnd()}\n\`\`\``;
++      })
++      .join("\n\n");
++    // Batas isi grup 4000 karakter (Rust): potong blok lampiran bila perlu.
++    let text = [baseText, attachBlock].filter(Boolean).join("\n\n");
++    if (text.length > 3900) {
++      text = `${text.slice(0, 3900)}\n...(dipotong, melebihi batas 4000 karakter grup)`;
++    }
++    const uploadAttachments: DirectUploadAttachment[] = binFiles.map((f) => ({
++      name: f.name,
++      mimeType: f.mimeType,
++      dataBase64: f.dataBase64!,
++      size: f.size,
++    }));
+     const group = state.groupChats.find((g) => g.id === gid);
+     const chosen = (groupTargets[gid] ?? []).filter((t) =>
+       group?.members.some((m) => sameAccountKey(m, t))
+@@ -10365,7 +10414,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+       alias: resolveMemberMeta(state, m).alias,
+       providerShort: memberProviderTag(m.providerId),
+     }));
+-    const inline = extractComposerAtMentions(raw, membersForMention);
++    const inline = extractComposerAtMentions(baseText, membersForMention);
+     let chosenAutoChannels: string[] = [];
+     if (!inline.isAll) {
+       const explicitForConflict = inline.hasMention ? inline.targets : chosen;
+@@ -10383,25 +10432,31 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+       groupAutoChannels[gid] = chosenAutoChannels;
+     }
+     groupSending = true;
++    groupStageError = "";
+     forceChatScrollBottomKeys.add(`group:${gid}`);
+     groupDrafts[gid] = "";
++    groupAttachedFiles[gid] = [];
+     render();
+     restoreScrollPosition();
+     let ok = false;
+     try {
+       ok = await callCommand("send_group_message", {
+         groupId: gid,
+-        content: raw,
++        content: text,
+         targetMembers: chosen.length > 0 ? chosen : null,
+         autoChannels: chosenAutoChannels.length > 0 ? chosenAutoChannels : null,
++        attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
+       });
+       if (ok) {
+         forceChatScrollBottomKeys.add(`group:${gid}`);
+       }
++    } catch (err) {
++      groupStageError = String(err);
+     } finally {
+       groupSending = false;
+       if (!ok && !groupDrafts[gid]) {
+-        groupDrafts[gid] = raw;
++        groupDrafts[gid] = baseText;
++        groupAttachedFiles[gid] = files;
+       }
+       render();
+       restoreScrollPosition();
+@@ -12538,6 +12593,95 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+       });
+     });
+ 
++    // Media group chat (叠号+): meniru appendDirectFiles, tapi per grup.
++    const appendGroupFiles = async (files: FileList | File[] | null) => {
++      if (!files || files.length === 0) return;
++      const gid = state.activeGroupId;
++      if (!gid) return;
++      const group = state.groupChats.find((g) => g.id === gid);
++      const canBinary = (group?.members ?? []).some(
++        (m) => m.providerId === "hark" || m.providerId === "muse"
++      );
++      const maxSize = canBinary ? 8 * 1024 * 1024 : 60 * 1024;
++      const current = groupAttachedFiles[gid] ?? [];
++      for (const file of Array.from(files)) {
++        if (current.length >= 3) {
++          groupStageError = t("单次最多附加 3 个文件");
++          break;
++        }
++        if (file.size > maxSize) {
++          groupStageError = t("文件「{0}」超过 {1} 限制", file.name, canBinary ? "8MB" : "60KB");
++          continue;
++        }
++        const mime = (file.type || "application/octet-stream").trim();
++        const isImg = mime.startsWith("image/");
++        try {
++          if (isImg && canBinary) {
++            const { dataUrl, base64 } = await readFileBase64(file);
++            current.push({
++              name: file.name || `image-${Date.now()}.png`,
++              mimeType: mime,
++              size: file.size,
++              isBinary: true,
++              dataBase64: base64,
++              previewDataUrl: file.size <= 4 * 1024 * 1024 ? dataUrl : undefined,
++            });
++            continue;
++          }
++          if (file.size <= 60 * 1024 && !isImg) {
++            const text = await file.text();
++            if (!text.includes("\u0000")) {
++              current.push({
++                name: file.name,
++                mimeType: mime,
++                size: file.size,
++                isBinary: false,
++                textContent: text,
++              });
++              continue;
++            }
++          }
++          if (!canBinary) {
++            groupStageError = t("「{0}」为二进制文件，当前仅支持代码/文本附件", file.name);
++            continue;
++          }
++          const { base64 } = await readFileBase64(file);
++          current.push({
++            name: file.name || `file-${Date.now()}.bin`,
++            mimeType: mime,
++            size: file.size,
++            isBinary: true,
++            dataBase64: base64,
++          });
++        } catch {
++          groupStageError = t("读取文件「{0}」失败", file.name);
++        }
++      }
++      groupAttachedFiles[gid] = current;
++      rerenderPreservingScroll();
++    };
++    document.querySelector("#group-attach-btn")?.addEventListener("click", () => {
++      document.querySelector<HTMLInputElement>("#group-file-input")?.click();
++    });
++    document.querySelector<HTMLInputElement>("#group-file-input")?.addEventListener("change", (ev) => {
++      const input = ev.currentTarget as HTMLInputElement;
++      void appendGroupFiles(input.files);
++      input.value = "";
++    });
++    document.querySelectorAll<HTMLButtonElement>("[data-remove-group-attach-idx]").forEach((btn) => {
++      btn.addEventListener("click", () => {
++        const gid = state.activeGroupId;
++        if (!gid) return;
++        const idx = Number(btn.dataset.removeGroupAttachIdx ?? "-1");
++        const arr = groupAttachedFiles[gid] ?? [];
++        if (idx >= 0 && idx < arr.length) {
++          arr.splice(idx, 1);
++          groupAttachedFiles[gid] = arr;
++          rerenderPreservingScroll();
++        }
++      });
++    });
++
+     document.querySelector("#cue-browser-login-btn")?.addEventListener("click", () => {
+       void runCueStageAction(async () => {
+         snapshot = await invoke<ManagerSnapshot>("start_cue_browser_login", {
