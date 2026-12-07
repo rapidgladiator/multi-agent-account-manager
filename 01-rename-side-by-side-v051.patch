@@ -12,7 +12,7 @@ index 1502ec4..8a3898a 100644
    <body>
      <div id="app"></div>
 diff --git a/package.json b/package.json
-index e45c58e..c312d6c 100644
+index e45c58e..e07825c 100644
 --- a/package.json
 +++ b/package.json
 @@ -1,7 +1,7 @@
@@ -20,12 +20,12 @@ index e45c58e..c312d6c 100644
    "name": "multi-agent-account-manager",
    "private": true,
 -  "version": "0.5.1",
-+  "version": "0.5.0-media.1",
++  "version": "0.5.1-media.1",
    "type": "module",
    "scripts": {
      "dev": "vite",
 diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
-index 9ea104b..f0b09b5 100644
+index 9ea104b..b958694 100644
 --- a/src-tauri/Cargo.lock
 +++ b/src-tauri/Cargo.lock
 @@ -2666,7 +2666,7 @@ dependencies = [
@@ -33,19 +33,19 @@ index 9ea104b..f0b09b5 100644
  [[package]]
  name = "multi-agent-account-manager"
 -version = "0.5.1"
-+version = "0.5.0-media.1"
++version = "0.5.1-media.1"
  dependencies = [
   "aes-gcm",
   "arboard",
 diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
-index 73f4608..ccc8d6c 100644
+index 73f4608..de80408 100644
 --- a/src-tauri/Cargo.toml
 +++ b/src-tauri/Cargo.toml
 @@ -1,6 +1,6 @@
  [package]
  name = "multi-agent-account-manager"
 -version = "0.5.1"
-+version = "0.5.0-media.1"
++version = "0.5.1-media.1"
  edition = "2021"
  rust-version = "1.85"
  
@@ -231,7 +231,7 @@ index 47e25f8..402fc8a 100644
    let validated_url = validate_download_url(&req.download_url)?;
    let _guard = UpdateLockGuard::try_acquire()?;
 diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
-index 33bcab3..37a83cb 100644
+index 33bcab3..d794b70 100644
 --- a/src-tauri/tauri.conf.json
 +++ b/src-tauri/tauri.conf.json
 @@ -1,8 +1,8 @@
@@ -241,7 +241,7 @@ index 33bcab3..37a83cb 100644
 -  "version": "0.5.1",
 -  "identifier": "com.ldjx.accountmanager",
 +  "productName": "叠号+",
-+  "version": "0.5.0-media.1",
++  "version": "0.5.1-media.1",
 +  "identifier": "com.gemblong.accountmanager",
    "build": {
      "beforeDevCommand": "npm run dev",
