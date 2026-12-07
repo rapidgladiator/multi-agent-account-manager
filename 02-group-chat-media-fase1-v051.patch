@@ -293,7 +293,7 @@ index 0d192ad..ef51102 100644
          ));
        }
 diff --git a/src/main.ts b/src/main.ts
-index 945918e..f6b767f 100644
+index 945918e..a159699 100644
 --- a/src/main.ts
 +++ b/src/main.ts
 @@ -455,6 +455,7 @@ function renderUnreadBadgeHtml(count: number, cls = "wx-unread-badge"): string {
@@ -431,99 +431,151 @@ index 945918e..f6b767f 100644
        }
        render();
        restoreScrollPosition();
-@@ -12538,6 +12593,95 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+@@ -12371,6 +12426,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+     return null;
+   })();
+ 
++  const readFileBase64 = (file: File): Promise<{ dataUrl: string; base64: string }> =>
++    new Promise((resolve, reject) => {
++      const reader = new FileReader();
++      reader.onload = () => {
++        const dataUrl = typeof reader.result === "string" ? reader.result : "";
++        const comma = dataUrl.indexOf(",");
++        resolve({
++          dataUrl,
++          base64: comma >= 0 ? dataUrl.slice(comma + 1) : "",
++        });
++      };
++      reader.onerror = () => reject(reader.error ?? new Error("read_failed"));
++      reader.readAsDataURL(file);
++    });
++
+   if (activeDirectTarget) {
+     const activeCueUuid = activeDirectTarget.uuid;
+     const activeDirectPid = activeDirectTarget.providerId;
+@@ -12442,21 +12512,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+       }
+     });
+ 
+-    const readFileBase64 = (file: File): Promise<{ dataUrl: string; base64: string }> =>
+-      new Promise((resolve, reject) => {
+-        const reader = new FileReader();
+-        reader.onload = () => {
+-          const dataUrl = typeof reader.result === "string" ? reader.result : "";
+-          const comma = dataUrl.indexOf(",");
+-          resolve({
+-            dataUrl,
+-            base64: comma >= 0 ? dataUrl.slice(comma + 1) : "",
+-          });
+-        };
+-        reader.onerror = () => reject(reader.error ?? new Error("read_failed"));
+-        reader.readAsDataURL(file);
+-      });
+-
+     const appendDirectFiles = async (files: FileList | File[] | null) => {
+       if (!files || files.length === 0) return;
+       const canBinary = activeDirectPid === "hark" || activeDirectPid === "muse";
+@@ -12538,6 +12593,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
        });
      });
  
-+    // Media group chat (叠号+): meniru appendDirectFiles, tapi per grup.
-+    const appendGroupFiles = async (files: FileList | File[] | null) => {
-+      if (!files || files.length === 0) return;
-+      const gid = state.activeGroupId;
-+      if (!gid) return;
-+      const group = state.groupChats.find((g) => g.id === gid);
-+      const canBinary = (group?.members ?? []).some(
-+        (m) => m.providerId === "hark" || m.providerId === "muse"
-+      );
-+      const maxSize = canBinary ? 8 * 1024 * 1024 : 60 * 1024;
-+      const current = groupAttachedFiles[gid] ?? [];
-+      for (const file of Array.from(files)) {
-+        if (current.length >= 3) {
-+          groupStageError = t("单次最多附加 3 个文件");
-+          break;
-+        }
-+        if (file.size > maxSize) {
-+          groupStageError = t("文件「{0}」超过 {1} 限制", file.name, canBinary ? "8MB" : "60KB");
-+          continue;
-+        }
-+        const mime = (file.type || "application/octet-stream").trim();
-+        const isImg = mime.startsWith("image/");
-+        try {
-+          if (isImg && canBinary) {
-+            const { dataUrl, base64 } = await readFileBase64(file);
-+            current.push({
-+              name: file.name || `image-${Date.now()}.png`,
-+              mimeType: mime,
-+              size: file.size,
-+              isBinary: true,
-+              dataBase64: base64,
-+              previewDataUrl: file.size <= 4 * 1024 * 1024 ? dataUrl : undefined,
-+            });
-+            continue;
-+          }
-+          if (file.size <= 60 * 1024 && !isImg) {
-+            const text = await file.text();
-+            if (!text.includes("\u0000")) {
-+              current.push({
-+                name: file.name,
-+                mimeType: mime,
-+                size: file.size,
-+                isBinary: false,
-+                textContent: text,
-+              });
-+              continue;
-+            }
-+          }
-+          if (!canBinary) {
-+            groupStageError = t("「{0}」为二进制文件，当前仅支持代码/文本附件", file.name);
-+            continue;
-+          }
-+          const { base64 } = await readFileBase64(file);
-+          current.push({
-+            name: file.name || `file-${Date.now()}.bin`,
-+            mimeType: mime,
-+            size: file.size,
-+            isBinary: true,
-+            dataBase64: base64,
-+          });
-+        } catch {
-+          groupStageError = t("读取文件「{0}」失败", file.name);
-+        }
-+      }
-+      groupAttachedFiles[gid] = current;
-+      rerenderPreservingScroll();
-+    };
-+    document.querySelector("#group-attach-btn")?.addEventListener("click", () => {
-+      document.querySelector<HTMLInputElement>("#group-file-input")?.click();
-+    });
-+    document.querySelector<HTMLInputElement>("#group-file-input")?.addEventListener("change", (ev) => {
-+      const input = ev.currentTarget as HTMLInputElement;
-+      void appendGroupFiles(input.files);
-+      input.value = "";
-+    });
-+    document.querySelectorAll<HTMLButtonElement>("[data-remove-group-attach-idx]").forEach((btn) => {
-+      btn.addEventListener("click", () => {
-+        const gid = state.activeGroupId;
-+        if (!gid) return;
-+        const idx = Number(btn.dataset.removeGroupAttachIdx ?? "-1");
-+        const arr = groupAttachedFiles[gid] ?? [];
-+        if (idx >= 0 && idx < arr.length) {
-+          arr.splice(idx, 1);
-+          groupAttachedFiles[gid] = arr;
-+          rerenderPreservingScroll();
-+        }
-+      });
-+    });
 +
      document.querySelector("#cue-browser-login-btn")?.addEventListener("click", () => {
        void runCueStageAction(async () => {
          snapshot = await invoke<ManagerSnapshot>("start_cue_browser_login", {
+@@ -13071,6 +13127,95 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+     });
+   }
+ 
++  // Media group chat (叠号+): meniru appendDirectFiles, tapi per grup.
++  const appendGroupFiles = async (files: FileList | File[] | null) => {
++    if (!files || files.length === 0) return;
++    const gid = state.activeGroupId;
++    if (!gid) return;
++    const group = state.groupChats.find((g) => g.id === gid);
++    const canBinary = (group?.members ?? []).some(
++      (m) => m.providerId === "hark" || m.providerId === "muse"
++    );
++    const maxSize = canBinary ? 8 * 1024 * 1024 : 60 * 1024;
++    const current = groupAttachedFiles[gid] ?? [];
++    for (const file of Array.from(files)) {
++      if (current.length >= 3) {
++        groupStageError = t("单次最多附加 3 个文件");
++        break;
++      }
++      if (file.size > maxSize) {
++        groupStageError = t("文件「{0}」超过 {1} 限制", file.name, canBinary ? "8MB" : "60KB");
++        continue;
++      }
++      const mime = (file.type || "application/octet-stream").trim();
++      const isImg = mime.startsWith("image/");
++      try {
++        if (isImg && canBinary) {
++          const { dataUrl, base64 } = await readFileBase64(file);
++          current.push({
++            name: file.name || `image-${Date.now()}.png`,
++            mimeType: mime,
++            size: file.size,
++            isBinary: true,
++            dataBase64: base64,
++            previewDataUrl: file.size <= 4 * 1024 * 1024 ? dataUrl : undefined,
++          });
++          continue;
++        }
++        if (file.size <= 60 * 1024 && !isImg) {
++          const text = await file.text();
++          if (!text.includes("\u0000")) {
++            current.push({
++              name: file.name,
++              mimeType: mime,
++              size: file.size,
++              isBinary: false,
++              textContent: text,
++            });
++            continue;
++          }
++        }
++        if (!canBinary) {
++          groupStageError = t("「{0}」为二进制文件，当前仅支持代码/文本附件", file.name);
++          continue;
++        }
++        const { base64 } = await readFileBase64(file);
++        current.push({
++          name: file.name || `file-${Date.now()}.bin`,
++          mimeType: mime,
++          size: file.size,
++          isBinary: true,
++          dataBase64: base64,
++        });
++      } catch {
++        groupStageError = t("读取文件「{0}」失败", file.name);
++      }
++    }
++    groupAttachedFiles[gid] = current;
++    rerenderPreservingScroll();
++  };
++  document.querySelector("#group-attach-btn")?.addEventListener("click", () => {
++    document.querySelector<HTMLInputElement>("#group-file-input")?.click();
++  });
++  document.querySelector<HTMLInputElement>("#group-file-input")?.addEventListener("change", (ev) => {
++    const input = ev.currentTarget as HTMLInputElement;
++    void appendGroupFiles(input.files);
++    input.value = "";
++  });
++  document.querySelectorAll<HTMLButtonElement>("[data-remove-group-attach-idx]").forEach((btn) => {
++    btn.addEventListener("click", () => {
++      const gid = state.activeGroupId;
++      if (!gid) return;
++      const idx = Number(btn.dataset.removeGroupAttachIdx ?? "-1");
++      const arr = groupAttachedFiles[gid] ?? [];
++      if (idx >= 0 && idx < arr.length) {
++        arr.splice(idx, 1);
++        groupAttachedFiles[gid] = arr;
++        rerenderPreservingScroll();
++      }
++    });
++  });
++
+   ensureXiaodouQrLifecycle(activeDirectTarget);
+ 
+   const activeHarkUuid =
