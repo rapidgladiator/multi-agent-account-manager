@@ -1,0 +1,111 @@
+# Build patched Android RELEASE — fork rapidgladiator/multi-agent-account-manager
+# Branch: media-fase1-v051 (basis v0.5.1, tag 34a2769)
+# Cara kerja: checkout branch ini (sudah berisi kode v0.5.1), terapkan kedua
+# patch v051 di root repo, lalu build Android RELEASE seperti job `android`
+# di release.yml upstream (npm run tauri -- android build --apk --ci),
+# lalu signing dengan apksigner memakai keystore dari GitHub secrets.
+# Hasil: account-manager-release.apk universal (~120-150 MB, jauh lebih kecil
+# dari debug 913 MB karena profil release tanpa simbol debug).
+# Kunci signing TETAP (satu keystore untuk semua build release ke depan),
+# jadi build release berikutnya BISA update install lama secara in-place.
+# TIDAK ada publish release ke GitHub Releases — hanya artifact.
+# Terpicu manual saja via Actions > Build patched Android release > Run workflow.
+# Butuh 4 secrets di repo (Settings > Secrets and variables > Actions):
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# (nilai-nilainya ada di ~/workspace/rea-account-manager/release-keystore-README.md
+#  dan keystore-base64.txt — JANGAN pernah di-commit ke repo.)
+
+name: Build patched Android release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android (patched release)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS: 37.0.0
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - name: Apply patches
+        run: |
+          git apply 01-rename-side-by-side-v051.patch
+          git apply 02-group-chat-media-fase1-v051.patch
+          git status --short | head -n 50
+          echo "--- patched version ---"
+          grep '^version' src-tauri/Cargo.toml
+          grep '"version"' src-tauri/tauri.conf.json
+      - run: npm ci
+      - run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Build release APK
+        run: |
+          ok=0
+          for attempt in 1 2 3; do
+            if npm run tauri -- android build --apk --ci; then
+              ok=1
+              break
+            fi
+            echo "Android release APK build failed on attempt $attempt, retrying..." >&2
+            sleep 20
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
+          ls -lh src-tauri/gen/android/app/build/outputs/apk/universal/release/
+      - name: Sign release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing keystore password}"
+          : "${ANDROID_KEY_ALIAS:?Missing key alias}"
+          : "${ANDROID_KEY_PASSWORD:?Missing key password}"
+          keystore="$RUNNER_TEMP/android-release.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/account-manager-release.apk" \
+            src-tauri/gen/android/app/build/outputs/apk/universal/release/*-unsigned.apk
+          ls -lh "$RUNNER_TEMP/account-manager-release.apk"
+      - name: Verify release APK
+        run: |
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging "$RUNNER_TEMP/account-manager-release.apk" | grep -E "^package:|application-label:'叠号\+'"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/account-manager-release.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-universal-release
+          path: ${{ runner.temp }}/account-manager-release.apk
+          if-no-files-found: error
