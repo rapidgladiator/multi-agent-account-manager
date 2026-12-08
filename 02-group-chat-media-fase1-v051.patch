@@ -25,10 +25,23 @@ index 7f069b7..8f98891 100644
  }
  
 diff --git a/src-tauri/src/session_manager.rs b/src-tauri/src/session_manager.rs
-index 0d192ad..ef51102 100644
+index 0d192ad..f64017f 100644
 --- a/src-tauri/src/session_manager.rs
 +++ b/src-tauri/src/session_manager.rs
-@@ -21608,9 +21608,38 @@ impl SessionManager {
+@@ -11821,7 +11821,11 @@ impl SessionManager {
+         return Err(format!("文件「{}」体积超过 10MB 限制", att.name));
+       }
+       let is_img = att.mime_type.trim().to_ascii_lowercase().starts_with("image/");
+-      if is_img && att.data_base64.len() <= 350_000 {
++      // Media group chat (叠号+): batas inline 2.000.000 karakter base64
++      // (~1,5 MB file) supaya screenshot HP tampil sebagai gambar di bubble,
++      // bukan hanya nama file. Sengaja tidak sampai batas 10 MB karena data
++      // URL disimpan di store lokal.
++      if is_img && att.data_base64.len() <= 2_000_000 {
+         user_media.push(GroupMediaAttachment {
+           kind: "image".to_string(),
+           url: format!("data:{};base64,{}", att.mime_type.trim(), att.data_base64.trim()),
+@@ -21608,9 +21612,42 @@ impl SessionManager {
      content: String,
      target_members: Option<Vec<AccountKey>>,
      auto_channels: Option<Vec<String>>,
@@ -48,7 +61,11 @@ index 0d192ad..ef51102 100644
 +          return Err(format!("文件「{}」体积超过 10MB 限制", att.name));
 +        }
 +        let is_img = att.mime_type.trim().to_ascii_lowercase().starts_with("image/");
-+        if is_img && att.data_base64.len() <= 350_000 {
++        // Media group chat (叠号+): batas inline 2.000.000 karakter base64
++        // (~1,5 MB file) supaya screenshot HP tampil sebagai gambar di bubble,
++        // bukan hanya nama file. Sengaja tidak sampai batas 10 MB karena data
++        // URL disimpan di store lokal.
++        if is_img && att.data_base64.len() <= 2_000_000 {
 +          user_media.push(GroupMediaAttachment {
 +            kind: "image".to_string(),
 +            url: format!("data:{};base64,{}", att.mime_type.trim(), att.data_base64.trim()),
@@ -68,7 +85,7 @@ index 0d192ad..ef51102 100644
          return Err("发送内容不能为空".to_string());
        }
        if trimmed.chars().count() > 4000 {
-@@ -21662,7 +21691,7 @@ impl SessionManager {
+@@ -21662,7 +21699,7 @@ impl SessionManager {
            stage_label: None,
            hop_depth: 0,
            auto_routed_channel: None,
@@ -77,7 +94,7 @@ index 0d192ad..ef51102 100644
            pending_approval: None,
            remote_id: None,
          });
-@@ -21726,9 +21755,10 @@ impl SessionManager {
+@@ -21726,9 +21763,10 @@ impl SessionManager {
            let gid = group_id.clone();
            let uid = user_msg_id.clone();
            let raw_content = trimmed.clone();
@@ -89,7 +106,7 @@ index 0d192ad..ef51102 100644
                .await;
            });
          }
-@@ -21742,6 +21772,7 @@ impl SessionManager {
+@@ -21742,6 +21780,7 @@ impl SessionManager {
              let uid = user_msg_id.clone();
              let raw_content = trimmed.clone();
              let visited = initial_visited.clone();
@@ -97,7 +114,7 @@ index 0d192ad..ef51102 100644
              tauri::async_runtime::spawn(async move {
                if order_idx > 0 {
                  tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 40))
-@@ -21756,6 +21787,7 @@ impl SessionManager {
+@@ -21756,6 +21795,7 @@ impl SessionManager {
                    uid,
                    raw_content,
                    0,
@@ -105,7 +122,7 @@ index 0d192ad..ef51102 100644
                    visited,
                  )
                  .await;
-@@ -21769,6 +21801,7 @@ impl SessionManager {
+@@ -21769,6 +21809,7 @@ impl SessionManager {
              let gid = group_id.clone();
              let uid = user_msg_id.clone();
              let raw_content = trimmed.clone();
@@ -113,7 +130,7 @@ index 0d192ad..ef51102 100644
              tauri::async_runtime::spawn(async move {
                if order_idx > 0 {
                  tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 40))
-@@ -21785,6 +21818,7 @@ impl SessionManager {
+@@ -21785,6 +21826,7 @@ impl SessionManager {
                    stage_label.as_deref(),
                    None,
                    None,
@@ -121,7 +138,7 @@ index 0d192ad..ef51102 100644
                    0,
                    auto_ch.as_ref(),
                  )
-@@ -21809,6 +21843,7 @@ impl SessionManager {
+@@ -21809,6 +21851,7 @@ impl SessionManager {
      stage_instruction: Option<&str>,
      fallback_stage_instruction: Option<&str>,
      attachment: Option<&GroupAttachment>,
@@ -129,7 +146,7 @@ index 0d192ad..ef51102 100644
      hop_depth: u8,
      auto_channel: Option<&ProviderId>,
    ) -> Option<(AccountKey, String)> {
-@@ -21823,6 +21858,7 @@ impl SessionManager {
+@@ -21823,6 +21866,7 @@ impl SessionManager {
          stage_instruction,
          fallback_stage_instruction,
          attachment,
@@ -137,7 +154,7 @@ index 0d192ad..ef51102 100644
          hop_depth,
        )
        .await
-@@ -21915,6 +21951,7 @@ impl SessionManager {
+@@ -21915,6 +21959,7 @@ impl SessionManager {
            stage_instruction,
            fallback_stage_instruction,
            attachment,
@@ -145,7 +162,7 @@ index 0d192ad..ef51102 100644
            hop_depth,
          )
          .await
-@@ -21943,7 +21980,7 @@ impl SessionManager {
+@@ -21943,7 +21988,7 @@ impl SessionManager {
      group_id: String,
      msg_id: String,
    ) -> Result<ManagerSnapshot, String> {
@@ -154,7 +171,7 @@ index 0d192ad..ef51102 100644
          let mut locked = self.inner.lock().await;
          if !locked.conflicts.is_empty() {
            return Err("存在 UUID 归属冲突，请先处理冲突后再重试".to_string());
-@@ -21999,13 +22036,36 @@ impl SessionManager {
+@@ -21999,13 +22044,36 @@ impl SessionManager {
            return Err("该成员当前未登录或配置不可用，请先检查成员状态".to_string());
          }
  
@@ -194,7 +211,7 @@ index 0d192ad..ef51102 100644
          let msg_mut = &mut locked.store.group_chats[g_idx].messages[msg_idx];
          let prev_status = msg_mut.status;
          let prev_content = std::mem::take(&mut msg_mut.content);
-@@ -22024,6 +22084,7 @@ impl SessionManager {
+@@ -22024,6 +22092,7 @@ impl SessionManager {
            member_key,
            user_msg_id,
            raw_content,
@@ -202,7 +219,7 @@ index 0d192ad..ef51102 100644
            stage_label,
            hop_depth,
            auto_ch,
-@@ -22048,6 +22109,7 @@ impl SessionManager {
+@@ -22048,6 +22117,7 @@ impl SessionManager {
              stage_label.as_deref(),
              None,
              None,
@@ -210,7 +227,7 @@ index 0d192ad..ef51102 100644
              hop_depth,
              auto_ch.as_ref(),
            )
-@@ -23113,6 +23175,7 @@ impl SessionManager {
+@@ -23113,6 +23183,7 @@ impl SessionManager {
      stage_instruction: Option<&str>,
      fallback_stage_instruction: Option<&str>,
      attachment: Option<&GroupAttachment>,
@@ -218,7 +235,7 @@ index 0d192ad..ef51102 100644
      hop_depth: u8,
    ) -> Option<Option<String>> {
      let (enabled, proxy_url, timezone, entry_url, bound_thread_url) = {
-@@ -23280,7 +23343,7 @@ impl SessionManager {
+@@ -23280,7 +23351,7 @@ impl SessionManager {
          &cookie_header,
          timezone.as_deref(),
          &prompt,
@@ -227,7 +244,7 @@ index 0d192ad..ef51102 100644
          bound_thread_url.as_deref(),
          Some(prog_tx.clone()),
        )
-@@ -23319,7 +23382,7 @@ impl SessionManager {
+@@ -23319,7 +23390,7 @@ impl SessionManager {
          proxy_url.as_ref(),
          &cookie_header,
          &prompt,
@@ -236,7 +253,7 @@ index 0d192ad..ef51102 100644
          Some(prog_tx.clone()),
        )
        .await
-@@ -23646,6 +23709,7 @@ impl SessionManager {
+@@ -23646,6 +23717,7 @@ impl SessionManager {
      stage_instruction: Option<&str>,
      fallback_stage_instruction: Option<&str>,
      attachment: Option<&GroupAttachment>,
@@ -244,7 +261,7 @@ index 0d192ad..ef51102 100644
      hop_depth: u8,
    ) -> Option<String> {
      let transport = {
-@@ -23690,6 +23754,7 @@ impl SessionManager {
+@@ -23690,6 +23762,7 @@ impl SessionManager {
                stage_instruction,
                fallback_stage_instruction,
                attachment,
@@ -252,7 +269,7 @@ index 0d192ad..ef51102 100644
                hop_depth,
              )
              .await
-@@ -24629,6 +24694,7 @@ impl SessionManager {
+@@ -24629,6 +24702,7 @@ impl SessionManager {
      user_msg_id: String,
      raw_user_content: String,
      jobs: Vec<(usize, AccountKey, String, Option<String>, Option<ProviderId>)>,
@@ -260,7 +277,7 @@ index 0d192ad..ef51102 100644
    ) {
      let mut completed: Vec<(String, String)> = Vec::new();
      for (pos, (idx, member_key, msg_id, stage_label, auto_ch)) in jobs.iter().enumerate() {
-@@ -24732,6 +24798,7 @@ impl SessionManager {
+@@ -24732,6 +24806,7 @@ impl SessionManager {
            Some(&stage_inst),
            fallback_stage_inst.as_deref(),
            attachment.as_ref(),
@@ -268,7 +285,7 @@ index 0d192ad..ef51102 100644
            0,
            auto_ch.as_ref(),
          )
-@@ -24773,6 +24840,7 @@ impl SessionManager {
+@@ -24773,6 +24848,7 @@ impl SessionManager {
      user_msg_id: String,
      raw_user_content: String,
      hop_depth: u8,
@@ -276,7 +293,7 @@ index 0d192ad..ef51102 100644
      visited: Vec<AccountKey>,
    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
      Box::pin(async move {
-@@ -24805,6 +24873,7 @@ impl SessionManager {
+@@ -24805,6 +24881,7 @@ impl SessionManager {
          stage_hint.as_deref(),
          None,
          None,
@@ -284,7 +301,7 @@ index 0d192ad..ef51102 100644
          hop_depth,
          auto_ch.as_ref(),
        )
-@@ -24935,6 +25004,7 @@ impl SessionManager {
+@@ -24935,6 +25012,7 @@ impl SessionManager {
            uid,
            relay_prompt,
            next_hop,
@@ -293,7 +310,7 @@ index 0d192ad..ef51102 100644
          ));
        }
 diff --git a/src/main.ts b/src/main.ts
-index 945918e..a159699 100644
+index 945918e..08a482d 100644
 --- a/src/main.ts
 +++ b/src/main.ts
 @@ -455,6 +455,7 @@ function renderUnreadBadgeHtml(count: number, cls = "wx-unread-badge"): string {
@@ -341,7 +358,38 @@ index 945918e..a159699 100644
    const selectedTargets = (groupTargets[activeGroup.id] ?? []).filter((t) =>
      activeGroup.members.some((m) => sameAccountKey(m, t))
    );
-@@ -9157,10 +9181,14 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
+@@ -8743,12 +8767,30 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
+                       .map(escapeHtml)
+                       .join(" · @")}</div>`
+                   : "";
++              // Media group chat (叠号+): tampilkan lampiran pesan user di bubble grup,
++              // sama seperti tampilan direct chat. Sebelumnya render grup tidak
++              // menampilkan msg.media sama sekali, jadi gambar terkirim hanya
++              // terlihat sebagai teks (atau bubble kosong bila tanpa teks).
++              const userMedia = msg.media ?? [];
++              const userMediaHtml =
++                userMedia.length > 0
++                  ? `<div class="direct-user-media">
++                      ${userMedia
++                        .map((m) =>
++                          m.kind === "image" && m.url
++                            ? `<img class="direct-user-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("图片"))}" loading="lazy" />`
++                            : `<span class="direct-user-file-pill">${escapeHtml(m.name || t("附件"))}</span>`
++                        )
++                        .join("")}
++                    </div>`
++                  : "";
+               return `
+                 ${timeDividerHtml}
+                 <div class="group-msg user" data-msg-id="${escapeHtml(msg.id)}">
+                   <div class="group-msg-user-col">
+                     <div class="group-bubble user">
+                       ${targetSummary}
++                      ${userMediaHtml}
+                       <div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, memberAliases)}</div>
+                       <div class="group-save-ctx-wrap">
+                         <button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button>
+@@ -9157,10 +9199,14 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
          <div id="group-target-hint" class="group-composer-hint">${escapeHtml(targetHint)}</div>
          `
          }
@@ -356,7 +404,7 @@ index 945918e..a159699 100644
              <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Prompt 快捷指令模板（输入 / 呼出）")}">${ICON_TEMPLATE}</button>
              <textarea
                id="group-chat-input"
-@@ -10354,8 +10382,29 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+@@ -10354,8 +10400,29 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
    const submitGroupMessage = async () => {
      const gid = state.activeGroupId;
      if (!gid || groupSending) return;
@@ -388,7 +436,7 @@ index 945918e..a159699 100644
      const group = state.groupChats.find((g) => g.id === gid);
      const chosen = (groupTargets[gid] ?? []).filter((t) =>
        group?.members.some((m) => sameAccountKey(m, t))
-@@ -10365,7 +10414,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+@@ -10365,7 +10432,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
        alias: resolveMemberMeta(state, m).alias,
        providerShort: memberProviderTag(m.providerId),
      }));
@@ -397,7 +445,7 @@ index 945918e..a159699 100644
      let chosenAutoChannels: string[] = [];
      if (!inline.isAll) {
        const explicitForConflict = inline.hasMention ? inline.targets : chosen;
-@@ -10383,25 +10432,31 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+@@ -10383,25 +10450,31 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
        groupAutoChannels[gid] = chosenAutoChannels;
      }
      groupSending = true;
@@ -431,7 +479,7 @@ index 945918e..a159699 100644
        }
        render();
        restoreScrollPosition();
-@@ -12371,6 +12426,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+@@ -12371,6 +12444,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
      return null;
    })();
  
@@ -453,7 +501,7 @@ index 945918e..a159699 100644
    if (activeDirectTarget) {
      const activeCueUuid = activeDirectTarget.uuid;
      const activeDirectPid = activeDirectTarget.providerId;
-@@ -12442,21 +12512,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+@@ -12442,21 +12530,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
        }
      });
  
@@ -475,7 +523,7 @@ index 945918e..a159699 100644
      const appendDirectFiles = async (files: FileList | File[] | null) => {
        if (!files || files.length === 0) return;
        const canBinary = activeDirectPid === "hark" || activeDirectPid === "muse";
-@@ -12538,6 +12593,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+@@ -12538,6 +12611,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
        });
      });
  
@@ -483,7 +531,7 @@ index 945918e..a159699 100644
      document.querySelector("#cue-browser-login-btn")?.addEventListener("click", () => {
        void runCueStageAction(async () => {
          snapshot = await invoke<ManagerSnapshot>("start_cue_browser_login", {
-@@ -13071,6 +13127,95 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+@@ -13071,6 +13145,95 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
      });
    }
  
